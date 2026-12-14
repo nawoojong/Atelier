@@ -1,0 +1,10 @@
+{
+  "name": "Atelier — Urban Sketch & Watercolor Studio",
+  "short_name": "Atelier",
+  "description": "어반스케치와 투명 수채화를 위한 시각 번역 웹 아틀리에",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1e1e20",
+  "theme_color": "#1e1e20",
+  "lang": "ko"
+}

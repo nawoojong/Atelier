@@ -97,6 +97,51 @@ describe('OpenCV WASM pipelines', () => {
     })
   })
 
+  it('detects vanishing point and horizonY from left and right converging street lines', () => {
+    const w = 240
+    const h = 180
+    const pixels = new Uint8ClampedArray(w * h * 4).fill(235)
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
+
+    const drawLine = (x0: number, y0: number, x1: number, y1: number) => {
+      const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))
+      for (let s = 0; s <= steps; s++) {
+        const x = Math.round(x0 + ((x1 - x0) * s) / steps)
+        const y = Math.round(y0 + ((y1 - y0) * s) / steps)
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const px = x + dx
+            const py = y + dy
+            if (px >= 0 && px < w && py >= 0 && py < h) {
+              const p = (py * w + px) * 4
+              pixels[p] = 25
+              pixels[p + 1] = 25
+              pixels[p + 2] = 25
+            }
+          }
+        }
+      }
+    }
+
+    // Converge toward center VP (120, 90): both left-sloping and right-sloping lines
+    drawLine(10, 20, 100, 77)
+    drawLine(10, 160, 100, 103)
+    drawLine(230, 20, 140, 77)
+    drawLine(230, 160, 140, 103)
+
+    withMatScope((track) => {
+      const mat = rgbaBufferToMat(cv, track, pixels, w, h)
+      const analysis = analyzePerspectiveAndVP(cv, mat)
+      expect(analysis.vanishingAnalysis.vanishingPoints.length).toBeGreaterThanOrEqual(1)
+      const vp = analysis.vanishingAnalysis.vanishingPoints[0]
+      expect(vp.x).toBeGreaterThan(0.4)
+      expect(vp.x).toBeLessThan(0.6)
+      expect(vp.y).toBeGreaterThan(0.4)
+      expect(vp.y).toBeLessThan(0.6)
+      expect(analysis.vanishingAnalysis.horizonY).not.toBeNull()
+    })
+  })
+
   it('inpaints a clutter mask cleanly via cv.inpaint(INPAINT_TELEA)', () => {
     const w = 80
     const h = 80

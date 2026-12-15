@@ -66,15 +66,16 @@ export function analyzePerspectiveAndVP(cv: CV, rgbaMat: Mat): AutoPerspectiveRe
     cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 1.2)
     cv.Canny(blurred, edges, 55, 155, 3, false)
 
-    const minLineLen = Math.max(24, Math.round(Math.min(w, h) * 0.08))
-    cv.HoughLinesP(edges, lines, 1, Math.PI / 180, 48, minLineLen, 16)
+    const minLineLen = Math.max(20, Math.round(Math.min(w, h) * 0.055))
+    cv.HoughLinesP(edges, lines, 1, Math.PI / 180, 38, minLineLen, 18)
 
     const leftVerts: Array<{ val: number; weight: number }> = []
     const rightVerts: Array<{ val: number; weight: number }> = []
     const slanted: RawSeg[] = []
 
     const data = lines.data32S
-    for (let i = 0; i < lines.rows; i++) {
+    const lineCount = lines.rows > 0 && lines.cols > 0 ? lines.rows * lines.cols : 0
+    for (let i = 0; i < lineCount; i++) {
       let x1 = data[i * 4]
       let y1 = data[i * 4 + 1]
       let x2 = data[i * 4 + 2]
@@ -91,18 +92,20 @@ export function analyzePerspectiveAndVP(cv: CV, rgbaMat: Mat): AutoPerspectiveRe
       if (len < minLineLen) continue
 
       const absAngleFromVert = Math.abs(Math.atan2(dx, dy) * (180 / Math.PI))
-      const angleFromHoriz = Math.atan2(dy, dx) * (180 / Math.PI)
+      // Signed undirected angle relative to horizontal in (-90, 90]:
+      // keeps both right-sloping (+6..+65) and left-sloping (-65..-6) lines
+      const signedHorizDeg = dx === 0 ? 90 : Math.atan(dy / dx) * (180 / Math.PI)
 
       if (absAngleFromVert <= 20 && Math.abs(dy) > 10) {
         const midX = (x1 + x2) * 0.5
         const slope = dx / dy
-        if (midX < w * 0.48) {
+        if (midX < w * 0.5) {
           leftVerts.push({ val: slope, weight: len })
-        } else if (midX > w * 0.52) {
+        } else {
           rightVerts.push({ val: slope, weight: len })
         }
-      } else if (Math.abs(angleFromHoriz) >= 8 && Math.abs(angleFromHoriz) <= 60) {
-        slanted.push({ x1, y1, x2, y2, len, dx, dy, angleDeg: angleFromHoriz })
+      } else if (Math.abs(signedHorizDeg) >= 6 && Math.abs(signedHorizDeg) <= 65) {
+        slanted.push({ x1, y1, x2, y2, len, dx, dy, angleDeg: signedHorizDeg })
       }
     }
 
@@ -110,10 +113,10 @@ export function analyzePerspectiveAndVP(cv: CV, rgbaMat: Mat): AutoPerspectiveRe
     const rightSlope = rightVerts.length > 0 ? weightedMedian(rightVerts) : 0
     const hasReliableVerticals = leftVerts.length >= 2 && rightVerts.length >= 2
     const avgTiltDeg =
-      ((Math.atan(leftSlope) + Math.atan(rightSlope)) * 0.5 * 180) / Math.PI
+      ((Math.abs(Math.atan(leftSlope)) + Math.abs(Math.atan(rightSlope))) * 0.5 * 180) / Math.PI
 
     // Estimate 1-2 vanishing points from slanted architectural lines via RANSAC voting
-    const sortedSlanted = [...slanted].sort((a, b) => b.len - a.len).slice(0, 48)
+    const sortedSlanted = [...slanted].sort((a, b) => b.len - a.len).slice(0, 56)
     const candidates: Array<{ pt: Point2D; score: number; supportSegs: RawSeg[] }> = []
 
     const maxBound = Math.max(w, h) * 3.5
@@ -121,7 +124,8 @@ export function analyzePerspectiveAndVP(cv: CV, rgbaMat: Mat): AutoPerspectiveRe
       for (let j = i + 1; j < sortedSlanted.length; j++) {
         const a = sortedSlanted[i]
         const b = sortedSlanted[j]
-        if (Math.abs(a.angleDeg - b.angleDeg) < 7) continue
+        const angleDiff = Math.abs(a.angleDeg - b.angleDeg)
+        if (Math.min(angleDiff, 180 - angleDiff) < 7) continue
         const inter = lineIntersection(a, b)
         if (!inter) continue
         if (Math.abs(inter.x) > maxBound || Math.abs(inter.y) > maxBound) continue
@@ -142,7 +146,7 @@ export function analyzePerspectiveAndVP(cv: CV, rgbaMat: Mat): AutoPerspectiveRe
             supportSegs.push(seg)
           }
         }
-        if (score > minLineLen * 2.5) {
+        if (score > minLineLen * 2.0) {
           candidates.push({ pt: inter, score, supportSegs })
         }
       }

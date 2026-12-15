@@ -60,10 +60,14 @@ export function analyzeAndTranslateWatercolor(
     // Find 5th and 95th percentiles for contrast span
     let cum = 0
     let p5 = 0
+    let foundP5 = false
     let p95 = 255
     for (let v = 0; v < 256; v++) {
       cum += hist[v]
-      if (cum >= totalPixels * 0.05 && p5 === 0) p5 = v
+      if (cum >= totalPixels * 0.05 && !foundP5) {
+        p5 = v
+        foundP5 = true
+      }
       if (cum >= totalPixels * 0.95) {
         p95 = v
         break

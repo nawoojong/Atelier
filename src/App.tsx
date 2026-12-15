@@ -243,8 +243,9 @@ function App() {
             `atelier-lesson-${stateSnap.image?.name ?? 'study'}.png`,
           )
         } else {
-          const activeData =
-            stateSnap.mode === 'line'
+          const activeData = msg.singlePixels
+            ? imageDataFromBuffer(msg.singlePixels, msg.width, msg.height)
+            : stateSnap.mode === 'line'
               ? lineData
               : stateSnap.mode === 'color'
                 ? stateSnap.valuesStep > 0
@@ -542,10 +543,13 @@ function App() {
       }
 
       const id = ++processIdRef.current
+      const currentMode = useAtelierStore.getState().mode
       worker.postMessage(
         {
           type: 'exportBundle',
           id,
+          mode: currentMode,
+          exportTarget: target,
           pixels,
           width,
           height,

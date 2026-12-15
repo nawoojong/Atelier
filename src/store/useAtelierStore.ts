@@ -263,7 +263,12 @@ export const useAtelierStore = create<AtelierStore>((set) => ({
   setWorkerStatus: (workerStatus, workerMessage) =>
     set((s) => ({ workerStatus, workerMessage: workerMessage ?? s.workerMessage })),
   setErrorBanner: (errorBanner) => set({ errorBanner }),
-  setMode: (mode) => set({ mode, inpaintMode: false }),
+  setMode: (mode) =>
+    set((s) => ({
+      mode,
+      inpaintMode: false,
+      splitEnabled: mode === 'review' ? s.compareMode === 'curtain' : s.splitEnabled,
+    })),
   setImage: (image) =>
     set({
       image,

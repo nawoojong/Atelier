@@ -140,7 +140,14 @@ export function ColorPanel() {
           <button
             type="button"
             className={`highlight-toggle ${showHighlightMask || valuesStep === 4 ? 'selected' : ''}`}
-            onClick={() => setShowHighlightMask(!showHighlightMask)}
+            onClick={() => {
+              if (showHighlightMask || valuesStep === 4) {
+                setShowHighlightMask(false)
+                if (valuesStep === 4) setValuesStep(0)
+              } else {
+                setShowHighlightMask(true)
+              }
+            }}
             title="칠하지 말고 남길 종이 흰 여백 경고 표시"
           >
             ✳ 여백

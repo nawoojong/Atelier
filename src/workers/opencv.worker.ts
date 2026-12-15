@@ -87,6 +87,8 @@ export type WorkerRequest =
   | {
       type: 'exportBundle'
       id: number
+      mode: Mode
+      exportTarget: 'single' | 'sheet'
       pixels: ArrayBuffer
       width: number
       height: number
@@ -124,6 +126,7 @@ export type WorkerResponse =
       id: number
       width: number
       height: number
+      singlePixels?: ArrayBuffer
       framedPixels: ArrayBuffer
       linePixels: ArrayBuffer
       valueMapPixels: ArrayBuffer
@@ -413,7 +416,7 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
           track(wc.rgbaMat)
           track(wc.translatedRgbMat)
 
-          const paletteKey = `${inpaintVersion}:${params.visionEnabled}:${params.shadowLift}:${params.shadowTemp}:${params.straightenDeg}:${params.autoVertical}:${params.verticalStrength}`
+          const paletteKey = `${inpaintVersion}:${params.visionEnabled}:${params.shadowLift}:${params.shadowTemp}:${params.straightenDeg}:${params.autoVertical}:${params.verticalStrength}:${params.manualVerticalMode}`
           if (paletteKey !== cachedPaletteKey || cachedPigments.length === 0) {
             cachedPigments = extractWatercolorPalette(cv, wc.translatedRgbMat, 6)
             cachedPaletteKey = paletteKey
@@ -516,7 +519,7 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'exportBundle') {
-      const { id, pixels, width, height, params } = msg
+      const { id, mode: exportMode, exportTarget, pixels, width, height, params } = msg
       const bundle = withMatScope((track) => {
         const raw = rgbaBufferToMat(cv, track, pixels, width, height)
         const autoAnalysis = analyzePerspectiveAndVP(cv, raw)
@@ -566,9 +569,69 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
         const pigments = extractWatercolorPalette(cv, fullWc.translatedRgbMat, 6)
 
+        let singlePixels: ArrayBuffer | undefined
+        if (exportTarget === 'single') {
+          if (exportMode === 'frame') {
+            singlePixels = matToRgbaBuffer(cv, track, framed)
+          } else if (exportMode === 'line') {
+            const activeLine = track(
+              extractCleanPenLines(cv, framed, {
+                lineMode: params.lineMode,
+                massSimplifyView: params.massSimplifyView,
+                simplification: params.simplification,
+                lineWeight: params.lineWeight,
+                inkColor: params.inkColor,
+                ghostPhoto: params.ghostPhoto,
+                ghostOpacity: params.ghostOpacity,
+              }),
+            )
+            singlePixels = matToRgbaBuffer(cv, track, activeLine)
+          } else if (exportMode === 'color') {
+            const activeWc = analyzeAndTranslateWatercolor(cv, framed, {
+              visionEnabled: params.visionEnabled,
+              shadowLift: params.shadowLift,
+              shadowTemp: params.shadowTemp,
+              valuesStep: params.valuesStep,
+              showHighlightMask: params.showHighlightMask,
+            })
+            track(activeWc.rgbaMat)
+            track(activeWc.translatedRgbMat)
+            singlePixels = matToRgbaBuffer(cv, track, activeWc.rgbaMat)
+          } else {
+            // review mode
+            if (sketchImage) {
+              const skMat = rgbaBufferToMat(cv, track, sketchImage.pixels, sketchImage.width, sketchImage.height)
+              const aligned = alignUserSketch(cv, framed, skMat, {
+                alignMode: params.sketchAlignMode,
+                corners: params.sketchCorners,
+                compareMode: params.compareMode,
+                opacity: params.compareOpacity,
+              })
+              track(aligned.rgbaMat)
+              singlePixels = matToRgbaBuffer(cv, track, aligned.rgbaMat)
+            } else if (params.compareMode === 'redline') {
+              const out = track(framed.clone())
+              const outD = out.data
+              const lineD = lineMat.data
+              const alpha = Math.max(0.35, params.compareOpacity / 100)
+              for (let i = 0; i < framed.cols * framed.rows; i++) {
+                const p = i * 4
+                const darkness = Math.max(0, (240 - lineD[p]) / 210) * alpha
+                outD[p] = Math.round(outD[p] * (1 - darkness) + 224 * darkness)
+                outD[p + 1] = Math.round(outD[p + 1] * (1 - darkness) + 54 * darkness)
+                outD[p + 2] = Math.round(outD[p + 2] * (1 - darkness) + 46 * darkness)
+              }
+              singlePixels = matToRgbaBuffer(cv, track, out)
+            } else {
+              singlePixels = matToRgbaBuffer(cv, track, fullWc.rgbaMat)
+            }
+          }
+        }
+
         return {
           width: framed.cols,
           height: framed.rows,
+          singlePixels,
           framedPixels: matToRgbaBuffer(cv, track, framed),
           linePixels: matToRgbaBuffer(cv, track, lineMat),
           valueMapPixels: matToRgbaBuffer(cv, track, valueMapWc.rgbaMat),
@@ -579,18 +642,21 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         }
       })
 
+      const transfers: Transferable[] = [
+        bundle.framedPixels,
+        bundle.linePixels,
+        bundle.valueMapPixels,
+        bundle.watercolorPixels,
+      ]
+      if (bundle.singlePixels) transfers.push(bundle.singlePixels)
+
       scope.postMessage(
         {
           type: 'exportBundleResult',
           id,
           ...bundle,
         } satisfies WorkerResponse,
-        [
-          bundle.framedPixels,
-          bundle.linePixels,
-          bundle.valueMapPixels,
-          bundle.watercolorPixels,
-        ],
+        transfers,
       )
     }
   } catch (err) {
